@@ -108,7 +108,8 @@ fun AppRoot(vm: MainViewModel) {
             composable("list") {
                 AddressListScreen(
                     vm = vm,
-                    onOpen = { id -> nav.navigate("detail/$id") }
+                    onOpen = { id -> nav.navigate("detail/$id") },
+                    onAdd = { nav.navigate("add") }
                 )
             }
             composable(
@@ -122,12 +123,18 @@ fun AppRoot(vm: MainViewModel) {
                     onBack = { nav.popBackStack() }
                 )
             }
+            composable("add") {
+                AddAddressScreen(
+                    vm = vm,
+                    onBack = { nav.popBackStack() }
+                )
+            }
         }
     }
 }
 
 @Composable
-fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit) {
+fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Unit) {
     val context = LocalContext.current
     val filters by vm.filters.collectAsState()
     val results by vm.results.collectAsState()
@@ -188,9 +195,11 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit) {
                     "application/octet-stream"
                 ))
             }) { Text("นำเข้า CSV / Excel") }
-            OutlinedButton(onClick = { vm.updateFilters { com.thaiaddress.navigator.ui.SearchFilters(province = "พัทลุง") } }) {
-                Text("ล้างตัวกรอง")
-            }
+            OutlinedButton(onClick = { onAdd() }) { Text("เพิ่มที่อยู่") }
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { vm.updateFilters { com.thaiaddress.navigator.ui.SearchFilters(province = "พัทลุง") } }) {
+            Text("ล้างตัวกรอง")
         }
 
         importResult?.let { r ->
@@ -467,6 +476,45 @@ private fun createImageUri(context: Context): Uri {
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
 
+
+@Composable
+fun AddAddressScreen(vm: MainViewModel, onBack: () -> Unit) {
+    var houseNumber by remember { mutableStateOf("") }
+    var moo by remember { mutableStateOf("") }
+    var village by remember { mutableStateOf("") }
+    var road by remember { mutableStateOf("") }
+    var subdistrict by remember { mutableStateOf("") }
+    var district by remember { mutableStateOf("") }
+    var province by remember { mutableStateOf("พัทลุง") }
+    var postalCode by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+
+    LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            OutlinedButton(onClick = onBack) { Text("< กลับ") }
+            Spacer(Modifier.height(8.dp))
+            Text("เพิ่มที่อยู่ (ข้อมูลทดสอบ/ภาคสนาม)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("ห้ามกรอกข้อมูลทะเบียนบ้านจริงโดยไม่มีสิทธิ์", style = MaterialTheme.typography.bodySmall)
+        }
+        item { OutlinedTextField(houseNumber, { houseNumber = it }, label = { Text("บ้านเลขที่ *") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(moo, { moo = it }, label = { Text("หมู่") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(village, { village = it }, label = { Text("หมู่บ้าน/ชุมชน") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(road, { road = it }, label = { Text("ถนน") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(subdistrict, { subdistrict = it }, label = { Text("ตำบล *") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(district, { district = it }, label = { Text("อำเภอ *") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(province, { province = it }, label = { Text("จังหวัด *") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(postalCode, { postalCode = it }, label = { Text("รหัสไปรษณีย์") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(notes, { notes = it }, label = { Text("หมายเหตุ") }, modifier = Modifier.fillMaxWidth()) }
+        item {
+            Button(onClick = {
+                vm.addAddress(houseNumber, moo, village, road, subdistrict, district, province, postalCode, notes, onSuccess = onBack)
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text("บันทึกรายการ")
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
 private fun captureLocation(
     context: Context,
     onResult: (Double, Double, Float?) -> Unit,

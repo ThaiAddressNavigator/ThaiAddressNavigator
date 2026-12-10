@@ -130,6 +130,44 @@ class MainViewModel(private val repo: AddressRepository) : ViewModel() {
         }
     }
 
+    fun addAddress(
+        houseNumber: String,
+        moo: String?,
+        village: String?,
+        road: String?,
+        subdistrict: String,
+        district: String,
+        province: String,
+        postalCode: String?,
+        notes: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (houseNumber.isBlank() || subdistrict.isBlank() || district.isBlank() || province.isBlank()) {
+                _message.value = "กรุณากรอกบ้านเลขที่ ตำบล อำเภอ จังหวัด"
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                repo.addAddress(
+                    AddressEntity(
+                        houseNumber = houseNumber.trim(),
+                        moo = moo?.trim()?.ifBlank { null },
+                        village = village?.trim()?.ifBlank { null },
+                        road = road?.trim()?.ifBlank { null },
+                        subdistrict = subdistrict.trim(),
+                        district = district.trim(),
+                        province = province.trim(),
+                        postalCode = postalCode?.trim()?.ifBlank { null },
+                        coordinateStatus = CoordinateStatus.NO_COORDINATE,
+                        notes = notes?.trim()?.ifBlank { null }
+                    )
+                )
+            }
+            _message.value = "เพิ่มรายการที่อยู่แล้ว"
+            onSuccess()
+        }
+    }
+
     companion object {
         fun factory(repo: AddressRepository) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

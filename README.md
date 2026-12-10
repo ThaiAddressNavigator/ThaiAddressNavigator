@@ -29,5 +29,10 @@
 ./gradlew assembleDebug
 ```
 
+## GitHub Actions
+- Workflow: `.github/workflows/android-debug.yml`
+- Trigger: `workflow_dispatch` และ push ไป `main`/`master`
+- เมื่อ build ผ่านจะมี artifact ชื่อ `app-debug-apk` (ไฟล์ `app-debug.apk`)
+
 ## หมายเหตุเรื่อง Excel
 การนำเข้า `.xlsx` ใช้ไลบรารี Apache POI ในโค้ด (ต้องมี dependency ในสภาพแวดล้อมที่ build ได้)
