@@ -47,6 +47,7 @@ class MainViewModel(private val repo: AddressRepository) : ViewModel() {
 
     fun clearMessage() { _message.value = null }
     fun clearImportResult() { _importResult.value = null }
+    fun showMessage(text: String) { _message.value = text }
 
     fun observeAddress(id: Long) = repo.observeAddress(id)
     fun observeHistory(id: Long) = repo.observeHistory(id)

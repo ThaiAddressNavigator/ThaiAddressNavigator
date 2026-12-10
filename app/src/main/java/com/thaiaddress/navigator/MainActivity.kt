@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -42,7 +41,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -63,7 +61,6 @@ import com.thaiaddress.navigator.data.AddressEntity
 import com.thaiaddress.navigator.data.CoordinateHistoryEntity
 import com.thaiaddress.navigator.data.CoordinateStatus
 import com.thaiaddress.navigator.ui.MainViewModel
-import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,11 +88,10 @@ fun AppRoot(vm: MainViewModel) {
     val nav = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val message by vm.message.collectAsState()
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(message) {
         message?.let {
-            scope.launch { snackbarHostState.showSnackbar(it) }
+            snackbarHostState.showSnackbar(it)
             vm.clearMessage()
         }
     }
@@ -240,7 +236,6 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
     val context = LocalContext.current
     val address by vm.observeAddress(addressId).collectAsState(initial = null)
     val history by vm.observeHistory(addressId).collectAsState(initial = emptyList())
-    val scope = rememberCoroutineScope()
 
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -260,6 +255,8 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
             val uri = createImageUri(context)
             pendingPhotoUri = uri
             takePictureLauncher.launch(uri)
+        } else {
+            vm.showMessage("ไม่ได้รับสิทธิ์กล้อง จึงไม่สามารถถ่ายภาพได้")
         }
     }
 
@@ -269,9 +266,15 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            captureLocation(context) { lat, lng, acc ->
-                vm.saveFieldCoordinate(addressId, lat, lng, acc, "บันทึกจากการลงพื้นที่")
-            }
+            captureLocation(
+                context = context,
+                onResult = { lat, lng, acc ->
+                    vm.saveFieldCoordinate(addressId, lat, lng, acc, "บันทึกจากการลงพื้นที่")
+                },
+                onError = { msg -> vm.showMessage(msg) }
+            )
+        } else {
+            vm.showMessage("ไม่ได้รับสิทธิ์เข้าถึงตำแหน่ง จึงไม่สามารถบันทึกพิกัดได้")
         }
     }
 
@@ -305,10 +308,14 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
                     Text("ความแม่นยำ (m): ${a.coordinateAccuracyM?.toString() ?: "-"}")
                     Text("แหล่งที่มา: ${a.coordinateSource ?: "-"}")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { openInMaps(context, a) }, enabled = a.latitude != null && a.longitude != null) {
+                        Button(onClick = {
+                            if (!openInMaps(context, a)) vm.showMessage("ไม่พบแอปสำหรับเปิดแผนที่")
+                        }, enabled = a.latitude != null && a.longitude != null) {
                             Text("เปิด Google Maps")
                         }
-                        OutlinedButton(onClick = { navigateInMaps(context, a) }, enabled = a.latitude != null && a.longitude != null) {
+                        OutlinedButton(onClick = {
+                            if (!navigateInMaps(context, a)) vm.showMessage("ไม่พบแอปสำหรับนำทาง")
+                        }, enabled = a.latitude != null && a.longitude != null) {
                             Text("นำทาง")
                         }
                     }
@@ -325,9 +332,13 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
                         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         if (fine || coarse) {
-                            captureLocation(context) { lat, lng, acc ->
-                                vm.saveFieldCoordinate(addressId, lat, lng, acc, "บันทึกจากการลงพื้นที่")
-                            }
+                            captureLocation(
+                                context = context,
+                                onResult = { lat, lng, acc ->
+                                    vm.saveFieldCoordinate(addressId, lat, lng, acc, "บันทึกจากการลงพื้นที่")
+                                },
+                                onError = { msg -> vm.showMessage(msg) }
+                            )
                         } else {
                             locationPermissionLauncher.launch(
                                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -417,25 +428,36 @@ private fun statusColor(status: CoordinateStatus) = when (status) {
     CoordinateStatus.FIELD_VERIFIED -> MaterialTheme.colorScheme.primary
 }
 
-private fun openInMaps(context: Context, a: AddressEntity) {
-    val lat = a.latitude ?: return
-    val lng = a.longitude ?: return
+private fun openInMaps(context: Context, a: AddressEntity): Boolean {
+    val lat = a.latitude ?: return false
+    val lng = a.longitude ?: return false
     val label = Uri.encode("บ้านเลขที่ ${a.houseNumber} ${a.subdistrict} ${a.district}")
     val uri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($label)")
     val intent = Intent(Intent.ACTION_VIEW, uri)
-    context.startActivity(intent)
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
 }
 
-private fun navigateInMaps(context: Context, a: AddressEntity) {
-    val lat = a.latitude ?: return
-    val lng = a.longitude ?: return
+private fun navigateInMaps(context: Context, a: AddressEntity): Boolean {
+    val lat = a.latitude ?: return false
+    val lng = a.longitude ?: return false
     val uri = Uri.parse("google.navigation:q=$lat,$lng&mode=d")
     val intent = Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.google.android.apps.maps") }
     val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng"))
-    try {
+    return try {
         context.startActivity(intent)
+        true
     } catch (_: Exception) {
-        context.startActivity(fallback)
+        try {
+            context.startActivity(fallback)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }
 
@@ -445,11 +467,18 @@ private fun createImageUri(context: Context): Uri {
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
 
-private fun captureLocation(context: Context, onResult: (Double, Double, Float?) -> Unit) {
+private fun captureLocation(
+    context: Context,
+    onResult: (Double, Double, Float?) -> Unit,
+    onError: (String) -> Unit = {}
+) {
     val client = LocationServices.getFusedLocationProviderClient(context)
     val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     val coarseGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    if (!fineGranted && !coarseGranted) return
+    if (!fineGranted && !coarseGranted) {
+        onError("ยังไม่ได้รับสิทธิ์เข้าถึงตำแหน่ง")
+        return
+    }
 
     val cts = CancellationTokenSource()
     client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
@@ -458,14 +487,30 @@ private fun captureLocation(context: Context, onResult: (Double, Double, Float?)
                 onResult(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null)
             } else {
                 // fallback to lastLocation
-                client.lastLocation.addOnSuccessListener { last ->
-                    if (last != null) onResult(last.latitude, last.longitude, if (last.hasAccuracy()) last.accuracy else null)
-                }
+                client.lastLocation
+                    .addOnSuccessListener { last ->
+                        if (last != null) {
+                            onResult(last.latitude, last.longitude, if (last.hasAccuracy()) last.accuracy else null)
+                        } else {
+                            onError("ไม่พบตำแหน่งปัจจุบัน กรุณาลองอีกครั้ง")
+                        }
+                    }
+                    .addOnFailureListener {
+                        onError("ไม่สามารถอ่านตำแหน่งล่าสุดได้")
+                    }
             }
         }
         .addOnFailureListener {
-            client.lastLocation.addOnSuccessListener { last ->
-                if (last != null) onResult(last.latitude, last.longitude, if (last.hasAccuracy()) last.accuracy else null)
-            }
+            client.lastLocation
+                .addOnSuccessListener { last ->
+                    if (last != null) {
+                        onResult(last.latitude, last.longitude, if (last.hasAccuracy()) last.accuracy else null)
+                    } else {
+                        onError("ไม่สามารถระบุตำแหน่งได้ กรุณาเปิด GPS แล้วลองใหม่")
+                    }
+                }
+                .addOnFailureListener {
+                    onError("ไม่สามารถระบุตำแหน่งได้ กรุณาเปิด GPS แล้วลองใหม่")
+                }
         }
 }

@@ -20,3 +20,10 @@ Thumbs.db
 *.keystore
 *.pem
 *.key
+.env
+.env.*
+secrets.*
+*secret*
+*token*
+*password*
+google-services.json

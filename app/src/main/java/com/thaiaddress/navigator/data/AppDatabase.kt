@@ -1,13 +1,12 @@
 package com.thaiaddress.navigator.data
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @Database(
     entities = [AddressEntity::class, CoordinateHistoryEntity::class],
@@ -28,22 +27,52 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "thai_address_navigator.db"
                 )
-                    .addCallback(SeedCallback(context.applicationContext))
+                    .addCallback(SeedCallback())
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }
             }
     }
 
-    private class SeedCallback(private val appContext: Context) : Callback() {
+    private class SeedCallback : Callback() {
         override fun onCreate(db: SupportSQLiteDatabase) {
             super.onCreate(db)
-            // Seed sample data (Phatthalung only) in background.
-            CoroutineScope(Dispatchers.IO).launch {
-                val database = get(appContext)
-                if (database.addressDao().count() == 0) {
-                    database.addressDao().insertAll(SampleData.phatthalungSamples())
+            // Seed sample data (Phatthalung only). Use SQL directly to avoid
+            // calling AppDatabase.get() during database creation.
+            val now = System.currentTimeMillis()
+            val samples = SampleData.phatthalungSamples()
+            db.beginTransaction()
+            try {
+                val cursor = db.query("SELECT COUNT(*) FROM addresses")
+                val hasRows = cursor.moveToFirst() && cursor.getLong(0) > 0
+                cursor.close()
+                if (!hasRows) {
+                    for (s in samples) {
+                        val cv = ContentValues().apply {
+                            put("houseNumber", s.houseNumber)
+                            put("moo", s.moo)
+                            put("village", s.village)
+                            put("road", s.road)
+                            put("subdistrict", s.subdistrict)
+                            put("district", s.district)
+                            put("province", s.province)
+                            put("postalCode", s.postalCode)
+                            put("latitude", s.latitude)
+                            put("longitude", s.longitude)
+                            put("coordinateStatus", s.coordinateStatus.name)
+                            put("coordinateAccuracyM", s.coordinateAccuracyM)
+                            put("coordinateSource", s.coordinateSource)
+                            put("photoUri", s.photoUri)
+                            put("notes", s.notes)
+                            put("createdAt", now)
+                            put("updatedAt", now)
+                        }
+                        db.insert("addresses", SQLiteDatabase.CONFLICT_REPLACE, cv)
+                    }
                 }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
         }
     }

@@ -52,7 +52,7 @@ class AddressRepository(
                 coordinateStatus = newStatus,
                 coordinateAccuracyM = accuracyM,
                 coordinateSource = source,
-                notes = listOfNotNull(current.notes, note?.takeIf { it.isBlank().not() }).distinct().joinToString("\n").ifBlank { null },
+                // Keep the address note intact; coordinate-change notes are stored in history.
                 updatedAt = System.currentTimeMillis()
             )
         )
