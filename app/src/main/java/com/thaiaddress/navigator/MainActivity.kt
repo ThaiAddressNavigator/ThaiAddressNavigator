@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,11 +23,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +70,7 @@ import com.thaiaddress.navigator.data.AddressEntity
 import com.thaiaddress.navigator.data.CoordinateHistoryEntity
 import com.thaiaddress.navigator.data.CoordinateStatus
 import com.thaiaddress.navigator.ui.MainViewModel
+import com.thaiaddress.navigator.ui.SortOption
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -138,6 +148,9 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
     val context = LocalContext.current
     val filters by vm.filters.collectAsState()
     val results by vm.results.collectAsState()
+    val provinces by vm.provinces.collectAsState()
+    val districts by vm.districts.collectAsState()
+    val subdistricts by vm.subdistricts.collectAsState()
     val importResult by vm.importResult.collectAsState()
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -160,31 +173,50 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
             value = filters.query,
             onValueChange = { v -> vm.updateFilters { it.copy(query = v) } },
             label = { Text("บ้านเลขที่ / หมู่บ้าน / ถนน") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(6.dp))
+        FilterDropdown(
+            label = "จังหวัด",
+            value = filters.province,
+            options = provinces,
+            onValueChange = { v -> vm.updateFilters { it.copy(province = v) } },
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = filters.subdistrict,
-                onValueChange = { v -> vm.updateFilters { it.copy(subdistrict = v) } },
-                label = { Text("ตำบล") },
+            FilterDropdown(
+                label = "อำเภอ",
+                value = filters.district,
+                options = districts,
+                onValueChange = { v -> vm.updateFilters { it.copy(district = v) } },
                 modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
-                value = filters.district,
-                onValueChange = { v -> vm.updateFilters { it.copy(district = v) } },
-                label = { Text("อำเภอ") },
+            FilterDropdown(
+                label = "ตำบล",
+                value = filters.subdistrict,
+                options = subdistricts,
+                onValueChange = { v -> vm.updateFilters { it.copy(subdistrict = v) } },
                 modifier = Modifier.weight(1f)
             )
         }
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = filters.province,
-            onValueChange = { v -> vm.updateFilters { it.copy(province = v) } },
-            label = { Text("จังหวัด") },
-            modifier = Modifier.fillMaxWidth()
-        )
         Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("เรียงตาม:", style = MaterialTheme.typography.bodySmall)
+            SortOption.values().forEach { option ->
+                FilterChip(
+                    selected = filters.sort == option,
+                    onClick = { vm.updateFilters { it.copy(sort = option) } },
+                    label = { Text(option.label) }
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 importLauncher.launch(arrayOf(
@@ -196,10 +228,6 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
                 ))
             }) { Text("นำเข้า CSV / Excel") }
             OutlinedButton(onClick = { onAdd() }) { Text("เพิ่มที่อยู่") }
-        }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { vm.updateFilters { com.thaiaddress.navigator.ui.SearchFilters(province = "พัทลุง") } }) {
-            Text("ล้างตัวกรอง")
         }
 
         importResult?.let { r ->
@@ -218,12 +246,91 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
         }
 
         Spacer(Modifier.height(8.dp))
-        Text("พบ ${results.size} รายการ", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "พบ ${results.size} รายการ",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { vm.resetFilters() }) { Text("ล้างตัวกรอง") }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
+            if (results.isEmpty()) {
+                item {
+                    Text(
+                        "ไม่พบรายการ ลองล้างตัวกรองหรือค้นหาคำอื่น",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                }
+            }
             items(results, key = { it.id }) { item ->
                 AddressRow(item = item, onClick = { onOpen(item.id) })
                 HorizontalDivider()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterDropdown(
+    label: String,
+    value: String,
+    options: List<String>,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {
+                onValueChange(it)
+                expanded = true
+            },
+            label = { Text(label) },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(onClick = { expanded = !expanded }) {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                }
+            },
+            modifier = Modifier.menuAnchor().fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            if (options.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("ไม่พบตัวเลือก — พิมพ์ต่อได้") },
+                    onClick = { expanded = false }
+                )
+            } else {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option) },
+                        onClick = {
+                            onValueChange(option)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+            if (value.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text("ล้าง$label") },
+                    onClick = {
+                        onValueChange("")
+                        expanded = false
+                    }
+                )
             }
         }
     }

@@ -34,6 +34,39 @@ interface AddressDao {
         limit: Int = 200
     ): Flow<List<AddressEntity>>
 
+    @Query(
+        """
+        SELECT DISTINCT province FROM addresses
+        WHERE province != ''
+          AND (:q = '' OR province LIKE '%' || :q || '%')
+        ORDER BY province
+        """
+    )
+    fun observeProvinces(q: String): Flow<List<String>>
+
+    @Query(
+        """
+        SELECT DISTINCT district FROM addresses
+        WHERE district != ''
+          AND (:province = '' OR province LIKE '%' || :province || '%')
+          AND (:q = '' OR district LIKE '%' || :q || '%')
+        ORDER BY district
+        """
+    )
+    fun observeDistricts(province: String, q: String): Flow<List<String>>
+
+    @Query(
+        """
+        SELECT DISTINCT subdistrict FROM addresses
+        WHERE subdistrict != ''
+          AND (:province = '' OR province LIKE '%' || :province || '%')
+          AND (:district = '' OR district LIKE '%' || :district || '%')
+          AND (:q = '' OR subdistrict LIKE '%' || :q || '%')
+        ORDER BY subdistrict
+        """
+    )
+    fun observeSubdistricts(province: String, district: String, q: String): Flow<List<String>>
+
     @Query("SELECT * FROM addresses WHERE id = :id")
     fun observeById(id: Long): Flow<AddressEntity?>
 

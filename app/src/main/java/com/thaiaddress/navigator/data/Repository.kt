@@ -9,6 +9,14 @@ class AddressRepository(
     fun search(q: String, subdistrict: String, district: String, province: String): Flow<List<AddressEntity>> =
         addressDao.search(q.trim(), subdistrict.trim(), district.trim(), province.trim())
 
+    fun observeProvinces(q: String): Flow<List<String>> = addressDao.observeProvinces(q.trim())
+
+    fun observeDistricts(province: String, q: String): Flow<List<String>> =
+        addressDao.observeDistricts(province.trim(), q.trim())
+
+    fun observeSubdistricts(province: String, district: String, q: String): Flow<List<String>> =
+        addressDao.observeSubdistricts(province.trim(), district.trim(), q.trim())
+
     fun observeAddress(id: Long): Flow<AddressEntity?> = addressDao.observeById(id)
     fun observeHistory(addressId: Long): Flow<List<CoordinateHistoryEntity>> = historyDao.observeForAddress(addressId)
 

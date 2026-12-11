@@ -12,10 +12,13 @@ import com.thaiaddress.navigator.data.CoordinateStatus
 import com.thaiaddress.navigator.importer.AddressImporter
 import com.thaiaddress.navigator.importer.ImportResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,15 +27,65 @@ data class SearchFilters(
     val query: String = "",
     val subdistrict: String = "",
     val district: String = "",
-    val province: String = "พัทลุง" // default to project scope
+    val province: String = "พัทลุง", // default to project scope
+    val sort: SortOption = SortOption.AREA
 )
 
+enum class SortOption(val label: String) {
+    AREA("ตามพื้นที่"),
+    HOUSE_NUMBER("บ้านเลขที่"),
+    RECENT("อัปเดตล่าสุด")
+}
+
+private fun houseNumberKey(houseNumber: String): Long =
+    houseNumber.takeWhile { it.isDigit() }.toLongOrNull() ?: Long.MAX_VALUE
+
+private fun sortAddresses(items: List<AddressEntity>, sort: SortOption): List<AddressEntity> {
+    val comparator: Comparator<AddressEntity> = when (sort) {
+        SortOption.AREA -> compareBy<AddressEntity> { it.province }
+            .thenBy { it.district }
+            .thenBy { it.subdistrict }
+            .thenBy { houseNumberKey(it.houseNumber) }
+            .thenBy { it.houseNumber }
+        SortOption.HOUSE_NUMBER -> compareBy<AddressEntity> { houseNumberKey(it.houseNumber) }
+            .thenBy { it.houseNumber }
+            .thenBy { it.subdistrict }
+            .thenBy { it.district }
+        SortOption.RECENT -> compareByDescending<AddressEntity> { it.updatedAt }
+    }
+    return items.sortedWith(comparator)
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(private val repo: AddressRepository) : ViewModel() {
     private val _filters = MutableStateFlow(SearchFilters())
     val filters: StateFlow<SearchFilters> = _filters
 
     val results: StateFlow<List<AddressEntity>> = _filters
-        .flatMapLatest { f -> repo.search(f.query, f.subdistrict, f.district, f.province) }
+        .flatMapLatest { f ->
+            repo.search(f.query, f.subdistrict, f.district, f.province)
+                .map { items -> sortAddresses(items, f.sort) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val provinces: StateFlow<List<String>> = _filters
+        .map { it.province }
+        .distinctUntilChanged()
+        .flatMapLatest { repo.observeProvinces(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val districts: StateFlow<List<String>> = _filters
+        .map { it.province to it.district }
+        .distinctUntilChanged()
+        .flatMapLatest { (province, district) -> repo.observeDistricts(province, district) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val subdistricts: StateFlow<List<String>> = _filters
+        .map { Triple(it.province, it.district, it.subdistrict) }
+        .distinctUntilChanged()
+        .flatMapLatest { (province, district, subdistrict) ->
+            repo.observeSubdistricts(province, district, subdistrict)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _importResult = MutableStateFlow<ImportResult?>(null)
@@ -43,6 +96,10 @@ class MainViewModel(private val repo: AddressRepository) : ViewModel() {
 
     fun updateFilters(update: (SearchFilters) -> SearchFilters) {
         _filters.value = update(_filters.value)
+    }
+
+    fun resetFilters() {
+        _filters.value = SearchFilters(sort = _filters.value.sort)
     }
 
     fun clearMessage() { _message.value = null }
