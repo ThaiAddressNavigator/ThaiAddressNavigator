@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -130,12 +132,25 @@ fun AppRoot(vm: MainViewModel) {
                 AddressDetailScreen(
                     vm = vm,
                     addressId = id,
+                    onBack = { nav.popBackStack() },
+                    onEdit = { nav.navigate("edit/$id") }
+                )
+            }
+            composable(
+                "edit/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.LongType })
+            ) { backStack ->
+                val id = backStack.arguments?.getLong("id") ?: 0L
+                AddressFormScreen(
+                    vm = vm,
+                    addressId = id,
                     onBack = { nav.popBackStack() }
                 )
             }
             composable("add") {
-                AddAddressScreen(
+                AddressFormScreen(
                     vm = vm,
+                    addressId = null,
                     onBack = { nav.popBackStack() }
                 )
             }
@@ -163,6 +178,19 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
                 )
             } catch (_: Exception) { /* best effort */ }
             vm.importFile(context, uri)
+        }
+    }
+
+    val templateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val saved = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    context.assets.open("address_template.csv").use { it.copyTo(out) }
+                } ?: error("openOutputStream returned null")
+            }.isSuccess
+            vm.showMessage(if (saved) "บันทึกเทมเพลต CSV แล้ว" else "บันทึกเทมเพลต CSV ไม่สำเร็จ")
         }
     }
 
@@ -217,7 +245,11 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
             }
         }
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Button(onClick = {
                 importLauncher.launch(arrayOf(
                     "text/*",
@@ -228,6 +260,9 @@ fun AddressListScreen(vm: MainViewModel, onOpen: (Long) -> Unit, onAdd: () -> Un
                 ))
             }) { Text("นำเข้า CSV / Excel") }
             OutlinedButton(onClick = { onAdd() }) { Text("เพิ่มที่อยู่") }
+            TextButton(onClick = { templateLauncher.launch("address_template.csv") }) {
+                Text("ดาวน์โหลดเทมเพลต CSV")
+            }
         }
 
         importResult?.let { r ->
@@ -348,12 +383,13 @@ fun AddressRow(item: AddressEntity, onClick: () -> Unit) {
 }
 
 @Composable
-fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) {
+fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit, onEdit: () -> Unit) {
     val context = LocalContext.current
     val address by vm.observeAddress(addressId).collectAsState(initial = null)
     val history by vm.observeHistory(addressId).collectAsState(initial = emptyList())
 
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
@@ -402,7 +438,10 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
 
     LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            OutlinedButton(onClick = onBack) { Text("< กลับ") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onBack) { Text("< กลับ") }
+                OutlinedButton(onClick = onEdit) { Text("แก้ไข") }
+            }
             Spacer(Modifier.height(8.dp))
             Text("บ้านเลขที่ ${a.houseNumber}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("${a.village.orEmpty()} ${a.road?.let { "ถ.$it" } ?: ""}".trim())
@@ -510,8 +549,35 @@ fun AddressDetailScreen(vm: MainViewModel, addressId: Long, onBack: () -> Unit) 
         }
 
         item {
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("ลบรายการนี้") }
+        }
+
+        item {
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("ลบรายการนี้?") },
+            text = {
+                Text("ลบบ้านเลขที่ ${a.houseNumber} ต.${a.subdistrict} อ.${a.district} ออกจากเครื่องถาวร รวมถึงประวัติพิกัดของรายการนี้")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    vm.deleteAddress(addressId) { onBack() }
+                }) { Text("ลบ", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("ยกเลิก") }
+            }
+        )
     }
 }
 
@@ -584,23 +650,81 @@ private fun createImageUri(context: Context): Uri {
 }
 
 
+private data class AddressFormValues(
+    val houseNumber: String,
+    val moo: String,
+    val village: String,
+    val road: String,
+    val subdistrict: String,
+    val district: String,
+    val province: String,
+    val postalCode: String,
+    val notes: String
+)
+
 @Composable
-fun AddAddressScreen(vm: MainViewModel, onBack: () -> Unit) {
-    var houseNumber by remember { mutableStateOf("") }
-    var moo by remember { mutableStateOf("") }
-    var village by remember { mutableStateOf("") }
-    var road by remember { mutableStateOf("") }
-    var subdistrict by remember { mutableStateOf("") }
-    var district by remember { mutableStateOf("") }
-    var province by remember { mutableStateOf("พัทลุง") }
-    var postalCode by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+fun AddressFormScreen(vm: MainViewModel, addressId: Long?, onBack: () -> Unit) {
+    if (addressId == null) {
+        AddressForm(
+            initial = null,
+            onBack = onBack,
+            onSave = { f ->
+                vm.addAddress(
+                    f.houseNumber, f.moo, f.village, f.road, f.subdistrict,
+                    f.district, f.province, f.postalCode, f.notes, onSuccess = onBack
+                )
+            }
+        )
+        return
+    }
+
+    val address by vm.observeAddress(addressId).collectAsState(initial = null)
+    val a = address
+    if (a == null) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onBack) { Text("< กลับ") }
+            Text("กำลังโหลด หรือไม่พบรายการ")
+        }
+        return
+    }
+    AddressForm(
+        initial = a,
+        onBack = onBack,
+        onSave = { f ->
+            vm.updateAddress(
+                a.id, f.houseNumber, f.moo, f.village, f.road, f.subdistrict,
+                f.district, f.province, f.postalCode, f.notes, onSuccess = onBack
+            )
+        }
+    )
+}
+
+@Composable
+private fun AddressForm(
+    initial: AddressEntity?,
+    onBack: () -> Unit,
+    onSave: (AddressFormValues) -> Unit
+) {
+    val isEdit = initial != null
+    var houseNumber by remember(initial?.id) { mutableStateOf(initial?.houseNumber.orEmpty()) }
+    var moo by remember(initial?.id) { mutableStateOf(initial?.moo.orEmpty()) }
+    var village by remember(initial?.id) { mutableStateOf(initial?.village.orEmpty()) }
+    var road by remember(initial?.id) { mutableStateOf(initial?.road.orEmpty()) }
+    var subdistrict by remember(initial?.id) { mutableStateOf(initial?.subdistrict.orEmpty()) }
+    var district by remember(initial?.id) { mutableStateOf(initial?.district.orEmpty()) }
+    var province by remember(initial?.id) { mutableStateOf(initial?.province ?: "พัทลุง") }
+    var postalCode by remember(initial?.id) { mutableStateOf(initial?.postalCode.orEmpty()) }
+    var notes by remember(initial?.id) { mutableStateOf(initial?.notes.orEmpty()) }
 
     LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             OutlinedButton(onClick = onBack) { Text("< กลับ") }
             Spacer(Modifier.height(8.dp))
-            Text("เพิ่มที่อยู่ (ข้อมูลทดสอบ/ภาคสนาม)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                if (isEdit) "แก้ไขที่อยู่" else "เพิ่มที่อยู่ (ข้อมูลทดสอบ/ภาคสนาม)",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
             Text("ห้ามกรอกข้อมูลทะเบียนบ้านจริงโดยไม่มีสิทธิ์", style = MaterialTheme.typography.bodySmall)
         }
         item { OutlinedTextField(houseNumber, { houseNumber = it }, label = { Text("บ้านเลขที่ *") }, modifier = Modifier.fillMaxWidth()) }
@@ -614,9 +738,21 @@ fun AddAddressScreen(vm: MainViewModel, onBack: () -> Unit) {
         item { OutlinedTextField(notes, { notes = it }, label = { Text("หมายเหตุ") }, modifier = Modifier.fillMaxWidth()) }
         item {
             Button(onClick = {
-                vm.addAddress(houseNumber, moo, village, road, subdistrict, district, province, postalCode, notes, onSuccess = onBack)
+                onSave(
+                    AddressFormValues(
+                        houseNumber = houseNumber,
+                        moo = moo,
+                        village = village,
+                        road = road,
+                        subdistrict = subdistrict,
+                        district = district,
+                        province = province,
+                        postalCode = postalCode,
+                        notes = notes
+                    )
+                )
             }, modifier = Modifier.fillMaxWidth()) {
-                Text("บันทึกรายการ")
+                Text(if (isEdit) "บันทึกการแก้ไข" else "บันทึกรายการ")
             }
         }
         item { Spacer(Modifier.height(24.dp)) }

@@ -24,6 +24,7 @@ class AddressRepository(
 
     suspend fun addAddress(item: AddressEntity): Long = addressDao.insert(item)
     suspend fun updateAddress(item: AddressEntity) = addressDao.update(item.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun deleteAddress(id: Long) = addressDao.deleteAddressWithHistory(id)
 
     suspend fun importAddresses(items: List<AddressEntity>) {
         // Insert as new records. Caller is responsible for validating/flagging coordinate status.

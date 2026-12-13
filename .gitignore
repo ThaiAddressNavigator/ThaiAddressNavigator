@@ -16,6 +16,7 @@ captures/
 Thumbs.db
 
 # Keystore / secrets (do not commit)
+keystore.properties
 *.jks
 *.keystore
 *.pem

@@ -2,6 +2,7 @@ package com.thaiaddress.navigator.importer
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.thaiaddress.navigator.data.AddressEntity
 import com.thaiaddress.navigator.data.CoordinateStatus
 import org.apache.poi.ss.usermodel.WorkbookFactory
@@ -29,48 +30,82 @@ data class ImportResult(
 object AddressImporter {
 
     fun import(context: Context, uri: Uri): ImportResult {
-        val name = (uri.lastPathSegment ?: "").lowercase()
+        val name = displayName(context, uri).lowercase()
         return when {
             name.endsWith(".csv") -> importCsv(context, uri)
             name.endsWith(".xlsx") || name.endsWith(".xls") -> importExcel(context, uri)
-            else -> {
-                // Try CSV first, then Excel
-                runCatching { importCsv(context, uri) }.getOrElse {
-                    runCatching { importExcel(context, uri) }.getOrElse { e ->
-                        ImportResult(emptyList(), 0, listOf("Unsupported file type: $name (${e.message})"))
-                    }
-                }
-            }
+            // SAF document URIs often hide the file extension, so sniff the content too.
+            looksLikeExcel(context, uri) -> importExcel(context, uri)
+            else -> importCsv(context, uri)
         }
+    }
+
+    private fun displayName(context: Context, uri: Uri): String {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index) else null
+                } else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+    }
+
+    /** XLSX is a ZIP archive; legacy XLS is an OLE2 compound file. */
+    private fun looksLikeExcel(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val head = ByteArray(4)
+                if (input.read(head) < 4) return@use false
+                val zip = head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()
+                val ole = head[0] == 0xD0.toByte() && head[1] == 0xCF.toByte() &&
+                        head[2] == 0x11.toByte() && head[3] == 0xE0.toByte()
+                zip || ole
+            } ?: false
+        }.getOrDefault(false)
     }
 
     private fun importCsv(context: Context, uri: Uri): ImportResult {
         context.contentResolver.openInputStream(uri).use { input ->
             if (input == null) return ImportResult(emptyList(), 0, listOf("Cannot open file"))
             BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
-                val lines = reader.readLines().filter { it.isNotBlank() }
-                if (lines.isEmpty()) return ImportResult(emptyList(), 0, listOf("CSV is empty"))
-                val header = parseCsvLine(lines.first()).map { normalizeHeader(it) }
-                val idx = headerIndex(header)
-                val imported = mutableListOf<AddressEntity>()
-                val errors = mutableListOf<String>()
-                var skipped = 0
-                for ((i, line) in lines.drop(1).withIndex()) {
-                    val rowNum = i + 2
-                    val cols = parseCsvLine(line)
-                    val row = idxFromCols(idx, cols)
-                    val entity = rowToEntity(row)
-                    when {
-                        entity == null -> skipped++
-                        entity.province.isBlank() || entity.district.isBlank() || entity.subdistrict.isBlank() || entity.houseNumber.isBlank() -> {
-                            skipped++; errors += "Row $rowNum: missing required fields"
-                        }
-                        else -> imported += entity
-                    }
-                }
-                return ImportResult(imported, skipped, errors)
+                return importCsvLines(reader.readLines())
             }
         }
+    }
+
+    /**
+     * Pure CSV parsing entry point, kept separate from Android I/O so it can be unit tested.
+     * First non-blank line is the header; following lines are data rows.
+     */
+    internal fun importCsvLines(rawLines: List<String>): ImportResult {
+        val lines = rawLines.filter { it.isNotBlank() }
+        if (lines.isEmpty()) return ImportResult(emptyList(), 0, listOf("CSV is empty"))
+        val header = parseCsvLine(lines.first()).map { normalizeHeader(it) }
+        val idx = headerIndex(header)
+        val imported = mutableListOf<AddressEntity>()
+        val errors = mutableListOf<String>()
+        var skipped = 0
+        for ((i, line) in lines.drop(1).withIndex()) {
+            val rowNum = i + 2
+            val cols = parseCsvLine(line)
+            val row = idxFromCols(idx, cols)
+            val entity = rowToEntity(row)
+            when {
+                entity == null -> skipped++
+                entity.province.isBlank() || entity.district.isBlank() || entity.subdistrict.isBlank() || entity.houseNumber.isBlank() -> {
+                    skipped++; errors += "Row $rowNum: missing required fields"
+                }
+                else -> imported += entity
+            }
+        }
+        return ImportResult(imported, skipped, errors)
     }
 
     private fun importExcel(context: Context, uri: Uri): ImportResult {
@@ -162,16 +197,16 @@ object AddressImporter {
         if (r.houseNumber.isBlank() && r.subdistrict.isBlank() && r.district.isBlank() && r.province.isBlank()) return null
         val lat = r.lat.toDoubleOrNull()
         val lng = r.lng.toDoubleOrNull()
+        val hasValidCoords = lat != null && lng != null &&
+                lat in -90.0..90.0 && lng in -180.0..180.0
         val explicitStatus = parseStatus(r.status)
         val (status, source) = when {
-            lat != null && lng != null && explicitStatus == CoordinateStatus.FIELD_VERIFIED ->
+            !hasValidCoords || explicitStatus == CoordinateStatus.NO_COORDINATE ->
+                CoordinateStatus.NO_COORDINATE to null
+            explicitStatus == CoordinateStatus.FIELD_VERIFIED ->
                 CoordinateStatus.FIELD_VERIFIED to "IMPORTED_VERIFIED"
-            lat != null && lng != null ->
-                // Never claim imported/derived point as exact house location by default.
-                CoordinateStatus.APPROXIMATE to "IMPORTED_APPROX"
-            explicitStatus == CoordinateStatus.APPROXIMATE ->
-                CoordinateStatus.APPROXIMATE to "IMPORTED_APPROX"
-            else -> CoordinateStatus.NO_COORDINATE to null
+            // Never claim imported/derived point as exact house location by default.
+            else -> CoordinateStatus.APPROXIMATE to "IMPORTED_APPROX"
         }
         val safeLat = if (status == CoordinateStatus.NO_COORDINATE) null else lat
         val safeLng = if (status == CoordinateStatus.NO_COORDINATE) null else lng

@@ -31,31 +31,6 @@ data class SearchFilters(
     val sort: SortOption = SortOption.AREA
 )
 
-enum class SortOption(val label: String) {
-    AREA("ตามพื้นที่"),
-    HOUSE_NUMBER("บ้านเลขที่"),
-    RECENT("อัปเดตล่าสุด")
-}
-
-private fun houseNumberKey(houseNumber: String): Long =
-    houseNumber.takeWhile { it.isDigit() }.toLongOrNull() ?: Long.MAX_VALUE
-
-private fun sortAddresses(items: List<AddressEntity>, sort: SortOption): List<AddressEntity> {
-    val comparator: Comparator<AddressEntity> = when (sort) {
-        SortOption.AREA -> compareBy<AddressEntity> { it.province }
-            .thenBy { it.district }
-            .thenBy { it.subdistrict }
-            .thenBy { houseNumberKey(it.houseNumber) }
-            .thenBy { it.houseNumber }
-        SortOption.HOUSE_NUMBER -> compareBy<AddressEntity> { houseNumberKey(it.houseNumber) }
-            .thenBy { it.houseNumber }
-            .thenBy { it.subdistrict }
-            .thenBy { it.district }
-        SortOption.RECENT -> compareByDescending<AddressEntity> { it.updatedAt }
-    }
-    return items.sortedWith(comparator)
-}
-
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(private val repo: AddressRepository) : ViewModel() {
     private val _filters = MutableStateFlow(SearchFilters())
@@ -221,6 +196,57 @@ class MainViewModel(private val repo: AddressRepository) : ViewModel() {
                 )
             }
             _message.value = "เพิ่มรายการที่อยู่แล้ว"
+            onSuccess()
+        }
+    }
+
+    fun updateAddress(
+        addressId: Long,
+        houseNumber: String,
+        moo: String?,
+        village: String?,
+        road: String?,
+        subdistrict: String,
+        district: String,
+        province: String,
+        postalCode: String?,
+        notes: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (houseNumber.isBlank() || subdistrict.isBlank() || district.isBlank() || province.isBlank()) {
+                _message.value = "กรุณากรอกบ้านเลขที่ ตำบล อำเภอ จังหวัด"
+                return@launch
+            }
+            val current = withContext(Dispatchers.IO) { repo.getById(addressId) }
+            if (current == null) {
+                _message.value = "ไม่พบรายการที่จะแก้ไข"
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                repo.updateAddress(
+                    current.copy(
+                        houseNumber = houseNumber.trim(),
+                        moo = moo?.trim()?.ifBlank { null },
+                        village = village?.trim()?.ifBlank { null },
+                        road = road?.trim()?.ifBlank { null },
+                        subdistrict = subdistrict.trim(),
+                        district = district.trim(),
+                        province = province.trim(),
+                        postalCode = postalCode?.trim()?.ifBlank { null },
+                        notes = notes?.trim()?.ifBlank { null }
+                    )
+                )
+            }
+            _message.value = "บันทึกการแก้ไขแล้ว"
+            onSuccess()
+        }
+    }
+
+    fun deleteAddress(addressId: Long, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.deleteAddress(addressId) }
+            _message.value = "ลบรายการแล้ว"
             onSuccess()
         }
     }

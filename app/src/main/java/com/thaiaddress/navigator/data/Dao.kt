@@ -87,6 +87,15 @@ interface AddressDao {
 
     @Query("DELETE FROM addresses WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM coordinate_history WHERE addressId = :addressId")
+    suspend fun deleteHistoryForAddress(addressId: Long)
+
+    @Transaction
+    suspend fun deleteAddressWithHistory(id: Long) {
+        deleteHistoryForAddress(id)
+        deleteById(id)
+    }
 }
 
 @Dao
@@ -96,4 +105,7 @@ interface CoordinateHistoryDao {
 
     @Insert
     suspend fun insert(item: CoordinateHistoryEntity)
+
+    @Query("SELECT COUNT(*) FROM coordinate_history WHERE addressId = :addressId")
+    suspend fun countForAddress(addressId: Long): Int
 }

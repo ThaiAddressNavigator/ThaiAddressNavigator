@@ -17,8 +17,8 @@
 - ตัวกรองจังหวัด/อำเภอ/ตำบล แบบเลือกจากรายการที่มีอยู่จริงในฐานข้อมูล (พิมพ์เพื่อกรองได้)
 - เรียงลำดับผลลัพธ์: ตามพื้นที่ / บ้านเลขที่ / อัปเดตล่าสุด
 - ข้อมูลทดสอบเริ่มต้น (จังหวัดพัทลุง)
-- นำเข้า CSV และ Excel (.xlsx)
-- รายการบ้าน + รายละเอียด
+- นำเข้า CSV และ Excel (.xlsx) พร้อมดาวน์โหลดเทมเพลต CSV จากในแอป
+- รายการบ้าน + รายละเอียด + แก้ไข + ลบ (ลบพร้อมประวัติพิกัด)
 - เปิดตำแหน่งบน Google Maps และเริ่มนำทาง
 - บันทึกพิกัด GPS จากการลงพื้นที่ (เก็บ accuracy)
 - ถ่ายภาพหน้าบ้าน
@@ -30,6 +30,18 @@
 ```bash
 ./gradlew assembleDebug
 ```
+
+## Tests
+```bash
+./gradlew testDebugUnitTest
+```
+ครอบคลุมการเรียงลำดับ, การ parse/นำเข้า CSV (รวมกติกาพิกัด), และ Room DAO ผ่าน Robolectric
+หมายเหตุ: Robolectric มี native SQLite เฉพาะ x86_64 บน Linux ดังนั้นชุดทดสอบ Room จะถูกข้ามบนเครื่อง aarch64 (CI ของ GitHub ใช้ x86_64 จึงรันปกติ)
+
+## เอกสาร
+- แผนนำเข้าข้อมูลจริงและสิทธิ์การใช้งาน: [`docs/DATA_IMPORT.md`](docs/DATA_IMPORT.md)
+- การ build release และ signing: [`docs/RELEASE.md`](docs/RELEASE.md)
+- เทมเพลต CSV: [`app/src/main/assets/address_template.csv`](app/src/main/assets/address_template.csv)
 
 ## GitHub Actions
 - Workflow: `.github/workflows/android-debug.yml`
